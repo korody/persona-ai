@@ -19,7 +19,8 @@ export default async function ConversationsPage() {
   const allowedAdminEmails = [
     'marko@persona.cx',
     'admin@qigongbrasil.com',
-    'yexin828@hotmail.com'
+    'yexin828@hotmail.com',
+    'equipe@persona.cx'
   ]
   
   if (!allowedAdminEmails.includes(user.email || '')) {

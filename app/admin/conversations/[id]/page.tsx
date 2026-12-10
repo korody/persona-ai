@@ -28,7 +28,8 @@ export default async function ConversationDetailPage({ params }: ConversationDet
   const allowedAdminEmails = [
     'marko@persona.cx',
     'equipe@qigongbrasil.com',
-    'yexin828@hotmail.com'
+    'yexin828@hotmail.com',
+    'equipe@persona.cx'
   ]
   
   if (!allowedAdminEmails.includes(user.email || '')) {

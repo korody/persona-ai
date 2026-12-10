@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/sidebar";
 import { LoaderIcon } from "./icons";
 
-const ADMIN_EMAILS = ['marko@persona.cx', 'admin@persona.cx'];
+const ADMIN_EMAILS = ['marko@persona.cx', 'admin@persona.cx', 'equipe@persona.cx'];
 
 export function SidebarUserNav() {
   const router = useRouter();

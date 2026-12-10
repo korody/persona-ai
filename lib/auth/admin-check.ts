@@ -5,7 +5,8 @@ import { createClient } from '@/lib/supabase/server'
 const ALLOWED_ADMIN_EMAILS = [
   'marko@persona.cx',
   'admin@qigongbrasil.com',
-  'yexin828@hotmail.com'
+  'yexin828@hotmail.com',
+  'equipe@persona.cx'
 ]
 
 export async function isAdmin(): Promise<boolean> {

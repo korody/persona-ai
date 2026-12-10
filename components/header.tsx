@@ -18,7 +18,7 @@ import { User, Settings, CreditCard, LogOut, Menu, GraduationCap, BookOpen, Mess
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 
-const ADMIN_EMAILS = ['marko@persona.cx', 'admin@persona.cx'];
+const ADMIN_EMAILS = ['marko@persona.cx', 'admin@persona.cx', 'equipe@persona.cx'];
 
 export function Header() {
   const { user, isLoading } = useUser()
