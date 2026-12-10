@@ -108,55 +108,95 @@ export async function getUserDetails(userId: string) {
   }
 }
 
-export async function updateUserCredits(userId: string, amount: number, type: string, description: string) {
+// Tipo aceito pelo check de credit_transactions.type para ajustes do admin.
+// ('admin_adjustment', usado antes, era recusado: o débito falhava inteiro e a
+// adição mudava o saldo sem registrar nada no histórico.)
+const ADMIN_TRANSACTION_TYPE = 'admin_grant'
+
+type UpdateCreditsResult = { success: true } | { success: false; error: string }
+
+// amount > 0 soma ao balance (que a recarga mensal substitui); amount < 0 debita
+// do balance e depois do bônus. Devolve o erro em vez de lançar, para a tela mostrar.
+export async function updateUserCredits(
+  userId: string,
+  amount: number,
+  description: string
+): Promise<UpdateCreditsResult> {
   await requireAdmin()
   const supabase = createAdminClient()
-  
+
+  if (!Number.isInteger(amount) || amount === 0) {
+    return { success: false, error: 'Informe um número inteiro diferente de zero.' }
+  }
+  const reason = description?.trim() || 'Ajuste administrativo'
+
   if (amount > 0) {
-    // Adição simples: obter saldo atual primeiro
-    const { data: currentCredits } = await supabase
+    const { data: current, error: readError } = await supabase
       .from('credits')
       .select('balance')
       .eq('user_id', userId)
-      .single()
+      .maybeSingle()
 
-    const currentBalance = currentCredits?.balance || 0
-    const newBalance = currentBalance + amount
+    if (readError) {
+      console.error('[updateUserCredits] read error:', readError)
+      return { success: false, error: 'Erro ao ler o saldo atual.' }
+    }
 
-    // Upsert para garantir que registro exista
-    const { error: updateError } = await supabase
-      .from('credits')
-      .upsert({
-        user_id: userId,
-        balance: newBalance,
-        // Mantemos bonus inalterado ou 0 se novo
-        updated_at: new Date().toISOString()
-      }, { 
-        onConflict: 'user_id',
-        ignoreDuplicates: false 
-      })
-      .select()
+    let newBalance: number
+    if (!current) {
+      newBalance = amount
+      const { error: insertError } = await supabase
+        .from('credits')
+        .insert({ user_id: userId, balance: newBalance, bonus_balance: 0 })
+      if (insertError) {
+        console.error('[updateUserCredits] insert credits error:', insertError)
+        return { success: false, error: 'Erro ao criar o saldo do usuário.' }
+      }
+    } else {
+      newBalance = current.balance + amount
+      // Só grava se o saldo ainda for o que foi lido (o chat pode ter debitado no meio)
+      const { data: updated, error: updateError } = await supabase
+        .from('credits')
+        .update({ balance: newBalance, updated_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .eq('balance', current.balance)
+        .select('user_id')
+      if (updateError) {
+        console.error('[updateUserCredits] update error:', updateError)
+        return { success: false, error: 'Erro ao atualizar o saldo.' }
+      }
+      if (!updated || updated.length === 0) {
+        return { success: false, error: 'O saldo mudou durante o ajuste. Tente de novo.' }
+      }
+    }
 
-    if (updateError) throw updateError
-
-    // Registrar transação
-    await supabase.from('credit_transactions').insert({
+    const { error: txError } = await supabase.from('credit_transactions').insert({
       user_id: userId,
-      amount: amount,
-      type: type,
-      description: description,
-      balance_after: newBalance
+      amount,
+      type: ADMIN_TRANSACTION_TYPE,
+      description: reason,
+      balance_after: newBalance,
     })
+    if (txError) {
+      console.error('[updateUserCredits] transaction error:', txError)
+      return { success: false, error: 'O saldo foi atualizado, mas o lançamento não entrou no histórico.' }
+    }
   } else {
-    // Débito usando RPC
+    // debit_credits trava a linha, debita e registra a transação numa vez só
     const { error: debitError } = await supabase.rpc('debit_credits', {
       p_user_id: userId,
       p_amount: Math.abs(amount),
-      p_type: type,
-      p_description: description
+      p_type: ADMIN_TRANSACTION_TYPE,
+      p_description: reason,
     })
 
-    if (debitError) throw debitError
+    if (debitError) {
+      console.error('[updateUserCredits] debit error:', debitError)
+      if (debitError.message?.includes('Insufficient credits')) {
+        return { success: false, error: 'O usuário não tem créditos suficientes para remover essa quantidade.' }
+      }
+      return { success: false, error: 'Erro ao remover créditos.' }
+    }
   }
 
   revalidatePath('/admin/users')

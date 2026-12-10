@@ -28,6 +28,7 @@ export function UserDetailModal({ user, isOpen, onClose }: UserDetailModalProps)
   const [creditAmount, setCreditAmount] = useState<string>('')
   const [creditReason, setCreditReason] = useState<string>('Ajuste administrativo')
   const [isUpdating, setIsUpdating] = useState(false)
+  const [creditError, setCreditError] = useState<string | null>(null)
 
   useEffect(() => {
     if (user && isOpen) {
@@ -36,6 +37,7 @@ export function UserDetailModal({ user, isOpen, onClose }: UserDetailModalProps)
       setDetails(null)
       setError(null)
     }
+    setCreditError(null)
   }, [user, isOpen])
 
   async function loadDetails() {
@@ -51,17 +53,24 @@ export function UserDetailModal({ user, isOpen, onClose }: UserDetailModalProps)
   }
 
   async function handleUpdateCredits(type: 'add' | 'subtract') {
-    if (!creditAmount || isNaN(Number(creditAmount))) return
+    const value = Number(creditAmount)
+    if (!Number.isInteger(value) || value <= 0) {
+      setCreditError('Informe um número inteiro maior que zero.')
+      return
+    }
 
-    const amount = Number(creditAmount) * (type === 'add' ? 1 : -1)
-    
+    setCreditError(null)
     try {
       setIsUpdating(true)
-      await updateUserCredits(user.id, amount, 'admin_adjustment', creditReason)
+      const result = await updateUserCredits(user.id, type === 'add' ? value : -value, creditReason)
+      if (!result.success) {
+        setCreditError(result.error)
+        return
+      }
       setCreditAmount('')
       await loadDetails() // Recarregar dados
     } catch (err) {
-      setError('Erro ao atualizar créditos')
+      setCreditError('Erro ao atualizar créditos.')
     } finally {
       setIsUpdating(false)
     }
@@ -213,6 +222,9 @@ export function UserDetailModal({ user, isOpen, onClose }: UserDetailModalProps)
                         {isUpdating ? 'Salvando...' : 'Adicionar'}
                       </Button>
                     </div>
+                    {creditError && (
+                      <p className="text-sm text-red-500">{creditError}</p>
+                    )}
                   </div>
                 </div>
               </div>
