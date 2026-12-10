@@ -1,114 +1,79 @@
-# Cron de Reset Mensal de Créditos
+# Recarga Mensal de Créditos
 
-Job que roda **todo dia 1 do mês às 09:00 UTC** e reseta o `balance` de cada usuário com assinatura ativa para o `credits_monthly` do plano dele.
+Job do **pg_cron no Supabase** que roda **todo dia 1 do mês às 09:00 UTC** (06:00 em Brasília) e reseta o `balance` de todas as contas.
+
+Até dezembro de 2026 isso era um Vercel Cron chamando `/api/cron/reset-credits`. Saiu porque a chamada passava pela API do Supabase, que corta comandos em 8 s, e a recarga leva cerca de 10 s com ~31,8 mil contas. No pg_cron ela roda dentro do banco, como `postgres`, sem esse limite.
 
 ## Como funciona
 
-| Plano | Slug | Créditos resetados por mês |
-|-------|------|----------------------------|
+| Plano | Slug | Créditos por mês |
+|-------|------|------------------|
 | FREE | `free` | 20 |
 | Aprendiz | `aprendiz` | 50 |
 | Discípulo | `discipulo` | 250 |
 | Mestre | `mestre` | 600 |
 
-- Apenas usuários com `user_subscriptions.status = 'active'` são processados.
+- Conta com `user_subscriptions.status = 'active'` recebe o `credits_monthly` do plano (se tiver mais de uma, o maior).
+- Conta sem assinatura ativa recebe 20 (FREE).
 - O `balance` é **substituído** pelo valor do plano (modelo "use ou perca").
-- O `bonus_balance` (créditos de boas-vindas, promoções) **não é alterado**.
-- Cada reset registra uma linha em `credit_transactions` com `type = 'monthly_reset'`.
+- O `bonus_balance` (boas-vindas, promoções) **não é alterado**.
+- Cada conta ganha uma linha em `credit_transactions` com `type = 'monthly_reset'`, e `credits.last_reset_at` é atualizado.
+- É tudo um comando só: se algo falhar, nada é gravado.
 
 ## Arquivos envolvidos
 
-- [vercel.json](vercel.json) — agenda do cron (`0 9 1 * *`).
-- [app/api/cron/reset-credits/route.ts](app/api/cron/reset-credits/route.ts) — endpoint chamado pelo Vercel Cron.
-- [supabase/migrations/reset-monthly-credits-all-plans.sql](supabase/migrations/reset-monthly-credits-all-plans.sql) — função `reset_monthly_credits_all()` no banco.
+- [supabase/migrations/reset-monthly-credits-all-set-based.sql](supabase/migrations/reset-monthly-credits-all-set-based.sql): a função `reset_monthly_credits_all()`.
+- [supabase/migrations/agendar-recarga-mensal-pg-cron.sql](supabase/migrations/agendar-recarga-mensal-pg-cron.sql): liga o pg_cron e agenda o job `recarga-mensal-creditos`.
 
-## Setup
+Para recriar do zero, rode os dois no SQL Editor do Supabase, nessa ordem.
 
-### 1. Aplicar a migration no Supabase
+## Conferir
 
-No Supabase SQL Editor, execute o conteúdo de `supabase/migrations/reset-monthly-credits-all-plans.sql`. Isso vai:
+### O job está agendado?
 
-- Remover a função antiga `reset_free_monthly_credits()` (que só tratava FREE e tinha limite de 6 meses).
-- Criar `reset_monthly_credits_all()`.
-
-### 2. Definir o `CRON_SECRET` na Vercel
-
-No painel da Vercel → Settings → Environment Variables:
-
-```
-CRON_SECRET=<string aleatória longa>
+```sql
+SELECT jobid, jobname, schedule, command, active FROM cron.job;
 ```
 
-Esse valor é enviado pelo Vercel Cron como `Authorization: Bearer <CRON_SECRET>` e validado pela rota antes de executar qualquer coisa. Sem ele, requisições não autenticadas retornam 401.
+### Como foram as últimas execuções?
 
-> Gerar um secret: `openssl rand -hex 32` (ou qualquer string aleatória longa).
-
-### 3. Verificar o agendamento
-
-`vercel.json` já contém:
-
-```json
-{
-  "crons": [
-    { "path": "/api/cron/reset-credits", "schedule": "0 9 1 * *" }
-  ]
-}
+```sql
+SELECT status, return_message, start_time, end_time
+FROM cron.job_run_details
+WHERE jobid = (SELECT jobid FROM cron.job WHERE jobname = 'recarga-mensal-creditos')
+ORDER BY start_time DESC
+LIMIT 5;
 ```
 
-Após o deploy, em **Vercel → Cron Jobs**, o job aparece listado. A próxima execução acontece automaticamente no próximo dia 1.
+`status = 'failed'` traz o erro em `return_message`. O pg_cron **não avisa** quando falha: confira no dia 1.
 
-## Testar manualmente
+### A recarga do mês foi gravada?
 
-### Rodar agora em produção/preview
-
-```bash
-curl -X GET "https://<seu-domínio>/api/cron/reset-credits" \
-  -H "Authorization: Bearer <CRON_SECRET>"
+```sql
+SELECT created_at::date AS dia, COUNT(*)
+FROM credit_transactions
+WHERE type = 'monthly_reset'
+GROUP BY 1 ORDER BY 1 DESC
+LIMIT 3;
 ```
 
-Resposta esperada:
+## Rodar à mão
 
-```json
-{
-  "success": true,
-  "users_reset": 42,
-  "breakdown": { "free": 30, "aprendiz": 8, "discipulo": 3, "mestre": 1 },
-  "users": [ /* uma linha por usuário */ ]
-}
-```
-
-### Rodar direto no Supabase (sem passar pelo endpoint)
+Pelo SQL Editor do Supabase (não pela API, que corta em 8 s):
 
 ```sql
 SELECT * FROM reset_monthly_credits_all();
 ```
 
-### Verificar transações registradas
+Lembre que isso **substitui** o saldo de todas as contas.
+
+## Pausar ou remover
 
 ```sql
-SELECT user_id, amount, type, description, balance_after, created_at
-FROM credit_transactions
-WHERE type = 'monthly_reset'
-ORDER BY created_at DESC
-LIMIT 20;
+SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'recarga-mensal-creditos'), active := false);  -- pausar
+SELECT cron.unschedule('recarga-mensal-creditos');                                                             -- remover
 ```
 
-## Troubleshooting
+## Quero que o saldo acumule em vez de ser substituído
 
-**O cron não aparece na Vercel.**
-Faça redeploy do projeto após alterar `vercel.json` — a Vercel só registra crons no momento do build.
-
-**401 ao chamar manualmente.**
-O `CRON_SECRET` no header não bate com a env var. Confira o valor na Vercel e refaça o deploy se acabou de adicioná-lo.
-
-**`users_reset: 0`.**
-Provavelmente nenhum usuário tem assinatura ativa. Verifique:
-
-```sql
-SELECT COUNT(*) FROM user_subscriptions WHERE status = 'active';
-```
-
-Se a contagem for zero, o problema está no fluxo de criação de assinatura (webhook do Stripe / signup do FREE), não no cron.
-
-**Quero que o saldo acumule em vez de ser substituído.**
-Trocar a linha `SET balance = v_user.credits_monthly` por `SET balance = balance + v_user.credits_monthly` em `reset-monthly-credits-all-plans.sql` e re-executar a migration.
+Em `reset-monthly-credits-all-set-based.sql`, trocar `SET balance = COALESCE(p.credits_monthly, 20)` por `SET balance = c.balance + COALESCE(p.credits_monthly, 20)` e rodar o arquivo de novo.
