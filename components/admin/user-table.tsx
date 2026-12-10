@@ -20,7 +20,9 @@ import {
   ArrowUpDown,
   Filter,
   Check,
-  MessageSquare
+  MessageSquare,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -34,21 +36,45 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { UserInteractionsModal } from './user-interactions-modal'
 
+export type SortField = 'date' | 'name' | 'credits'
+export type SortOrder = 'asc' | 'desc'
+export type FilterType = 'all' | 'has_credits' | 'no_credits'
+
+// A busca, o filtro, a ordenação e a paginação são feitos no banco (getUsers):
+// esta tabela só mostra a página recebida e avisa o que mudou.
 interface UserTableProps {
   users: any[]
+  total: number
+  loading?: boolean
+  search: string
+  onSearchChange: (search: string) => void
+  filterType: FilterType
+  onFilterChange: (filter: FilterType) => void
+  sortField: SortField
+  sortOrder: SortOrder
+  onSortChange: (field: SortField, order: SortOrder) => void
+  page: number
+  pageSize: number
+  onPageChange: (page: number) => void
   onViewDetails: (user: any) => void
 }
 
-type SortField = 'date' | 'name' | 'credits'
-type SortOrder = 'asc' | 'desc'
-type FilterType = 'all' | 'has_credits' | 'no_credits' | 'has_bonus'
-
-export function UserTable({ users, onViewDetails }: UserTableProps) {
-  const [search, setSearch] = useState('')
-  const [sortField, setSortField] = useState<SortField>('date')
-  const [sortOrder, setSortOrder] = useState<SortOrder>('desc')
-  const [filterType, setFilterType] = useState<FilterType>('all')
-  
+export function UserTable({
+  users,
+  total,
+  loading = false,
+  search,
+  onSearchChange,
+  filterType,
+  onFilterChange,
+  sortField,
+  sortOrder,
+  onSortChange,
+  page,
+  pageSize,
+  onPageChange,
+  onViewDetails,
+}: UserTableProps) {
   const [selectedUser, setSelectedUser] = useState<any>(null)
   const [showInteractions, setShowInteractions] = useState(false)
 
@@ -57,54 +83,15 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
     setShowInteractions(true)
   }
 
-  const filteredUsers = users
-    .filter((user) => {
-      const searchLower = search.toLowerCase()
-      const matchesSearch = (
-        user.email?.toLowerCase().includes(searchLower) ||
-        user.full_name?.toLowerCase().includes(searchLower)
-      )
-
-      if (!matchesSearch) return false
-
-      const balance = user.credits?.[0]?.balance || 0
-      const bonus = user.credits?.[0]?.bonus_balance || 0
-
-      const total = balance + bonus
-
-      if (filterType === 'has_credits') return total > 0
-      if (filterType === 'no_credits') return total === 0
-      // if (filterType === 'has_bonus') return bonus > 0 // Removed as requested
-
-      return true
-    })
-    .sort((a, b) => {
-      let comparison = 0
-
-      switch (sortField) {
-        case 'name':
-          comparison = (a.full_name || a.email || '').localeCompare(b.full_name || b.email || '')
-          break
-        case 'credits':
-          const totalA = (a.credits?.[0]?.balance || 0) + (a.credits?.[0]?.bonus_balance || 0)
-          const totalB = (b.credits?.[0]?.balance || 0) + (b.credits?.[0]?.bonus_balance || 0)
-          comparison = totalA - totalB
-          break
-        case 'date':
-        default:
-          comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          break
-      }
-
-      return sortOrder === 'asc' ? comparison : -comparison
-    })
+  const totalPages = Math.max(Math.ceil(total / pageSize), 1)
+  const firstShown = total === 0 ? 0 : (page - 1) * pageSize + 1
+  const lastShown = Math.min(page * pageSize, total)
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
-      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')
+      onSortChange(field, sortOrder === 'asc' ? 'desc' : 'asc')
     } else {
-      setSortField(field)
-      setSortOrder('desc') // Default to desc for new field
+      onSortChange(field, 'desc') // Default to desc for new field
     }
   }
 
@@ -118,7 +105,7 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
               placeholder="Buscar por email ou nome..."
               className="pl-10 h-9"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => onSearchChange(e.target.value)}
             />
           </div>
           
@@ -155,7 +142,7 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
                   Saldo de Créditos
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}>
+                <DropdownMenuItem onClick={() => onSortChange(sortField, sortOrder === 'asc' ? 'desc' : 'asc')}>
                   <ArrowUpDown className="h-4 w-4 mr-2" />
                   {sortOrder === 'asc' ? 'Ascendente (A-Z)' : 'Descendente (Z-A)'}
                 </DropdownMenuItem>
@@ -175,20 +162,20 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
                 <DropdownMenuLabel>Status de Créditos</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuCheckboxItem 
-                  checked={filterType === 'all'} 
-                  onCheckedChange={() => setFilterType('all')}
+                  checked={filterType === 'all'}
+                  onCheckedChange={() => onFilterChange('all')}
                 >
                   Todos
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem 
-                  checked={filterType === 'has_credits'} 
-                  onCheckedChange={() => setFilterType('has_credits')}
+                  checked={filterType === 'has_credits'}
+                  onCheckedChange={() => onFilterChange('has_credits')}
                 >
                   Com Créditos
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem 
-                  checked={filterType === 'no_credits'} 
-                  onCheckedChange={() => setFilterType('no_credits')}
+                  checked={filterType === 'no_credits'}
+                  onCheckedChange={() => onFilterChange('no_credits')}
                 >
                   Sem Créditos
                 </DropdownMenuCheckboxItem>
@@ -198,11 +185,11 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
         </div>
         
         <div className="text-sm text-muted-foreground whitespace-nowrap">
-          {filteredUsers.length} usuários
+          {total.toLocaleString('pt-BR')} usuários
         </div>
       </div>
 
-      <div className="border rounded-lg bg-card overflow-hidden">
+      <div className={`border rounded-lg bg-card overflow-hidden transition-opacity ${loading ? 'opacity-60' : ''}`}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -221,8 +208,8 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredUsers.length > 0 ? (
-              filteredUsers.map((user) => {
+            {users.length > 0 ? (
+              users.map((user) => {
                 const balance = user.credits?.[0]?.balance || 0
                 const bonus = user.credits?.[0]?.bonus_balance || 0
                 const lastSignIn = user.last_sign_in_at ? new Date(user.last_sign_in_at) : null
@@ -295,14 +282,45 @@ export function UserTable({ users, onViewDetails }: UserTableProps) {
               })
             ) : (
               <TableRow>
-                <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
-                  Nenhum usuário encontrado.
+                <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  {loading ? 'Carregando...' : 'Nenhum usuário encontrado.'}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </div>
+
+      {total > 0 && (
+        <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <span>
+            {firstShown.toLocaleString('pt-BR')}–{lastShown.toLocaleString('pt-BR')} de {total.toLocaleString('pt-BR')}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onPageChange(page - 1)}
+              disabled={loading || page <= 1}
+            >
+              <ChevronLeft className="h-4 w-4 mr-1" />
+              Anterior
+            </Button>
+            <span className="whitespace-nowrap">
+              Página {page.toLocaleString('pt-BR')} de {totalPages.toLocaleString('pt-BR')}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onPageChange(page + 1)}
+              disabled={loading || page >= totalPages}
+            >
+              Próxima
+              <ChevronRight className="h-4 w-4 ml-1" />
+            </Button>
+          </div>
+        </div>
+      )}
       <UserInteractionsModal 
         user={selectedUser} 
         isOpen={!!selectedUser && showInteractions}
